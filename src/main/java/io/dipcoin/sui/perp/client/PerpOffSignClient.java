@@ -51,20 +51,35 @@ public class PerpOffSignClient extends AbstractOnChainClient {
     private final WalletService walletService;
 
     public PerpOffSignClient(PerpNetwork perpNetwork, PerpMarketClient perpMarketClient, WalletService walletService) {
-        PerpConfig perpConfig = perpNetwork.getConfig();
-        super.suiClient = SuiClient.build(new HttpService(perpConfig.suiRpc()));
-        super.perpConfig = perpConfig;
+        this(perpNetwork.getConfig(), perpMarketClient, walletService);
+    }
+
+    public PerpOffSignClient(PerpConfig perpConfig, PerpMarketClient perpMarketClient, WalletService walletService) {
+        PerpConfig config = requireConfig(perpConfig);
+        super.suiClient = SuiClient.build(new HttpService(config.suiRpc()));
+        super.perpConfig = config;
         super.perpMarketClient = perpMarketClient;
         super.pythClient = new PythClient(suiClient);
         this.walletService = walletService;
     }
 
     public PerpOffSignClient(SuiClient suiClient, PerpNetwork perpNetwork, PerpMarketClient perpMarketClient, WalletService walletService) {
+        this(suiClient, perpNetwork.getConfig(), perpMarketClient, walletService);
+    }
+
+    public PerpOffSignClient(SuiClient suiClient, PerpConfig perpConfig, PerpMarketClient perpMarketClient, WalletService walletService) {
         super.suiClient = suiClient;
-        super.perpConfig = perpNetwork.getConfig();
+        super.perpConfig = requireConfig(perpConfig);
         super.perpMarketClient = perpMarketClient;
         super.pythClient = new PythClient(suiClient);
         this.walletService = walletService;
+    }
+
+    private static PerpConfig requireConfig(PerpConfig perpConfig) {
+        if (perpConfig == null) {
+            throw new IllegalArgumentException("perpConfig must not be null");
+        }
+        return perpConfig;
     }
 
     /**

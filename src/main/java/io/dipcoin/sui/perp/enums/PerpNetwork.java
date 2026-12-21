@@ -27,10 +27,7 @@ public enum PerpNetwork {
     TESTNET;
 
     public PerpConfig getConfig() {
-        return switch (this) {
-            case MAINNET -> PerpConfigs.MAINNET_CONFIG;
-            case TESTNET -> PerpConfigs.TESTNET_CONFIG;
-        };
+        return PerpConfigs.forNetwork(this);
     }
 
 }

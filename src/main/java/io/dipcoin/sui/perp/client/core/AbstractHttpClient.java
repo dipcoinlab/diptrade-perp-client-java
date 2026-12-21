@@ -69,7 +69,9 @@ public abstract class AbstractHttpClient implements HttpClient {
     private static void configureLogging(OkHttpClient.Builder builder) {
         if (log.isDebugEnabled()) {
             HttpLoggingInterceptor logging = new HttpLoggingInterceptor(log::debug);
-            logging.setLevel(HttpLoggingInterceptor.Level.BODY);
+            logging.redactHeader(HEADER_AUTH);
+            logging.redactHeader("Set-Cookie");
+            logging.setLevel(HttpLoggingInterceptor.Level.HEADERS);
             builder.addInterceptor(logging);
         }
     }

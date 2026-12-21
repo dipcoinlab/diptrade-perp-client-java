@@ -30,4 +30,12 @@ public record AuthSession(String address, String token) {
         }
     }
 
+    /**
+     * Keep bearer tokens out of application logs when an AuthSession is logged.
+     */
+    @Override
+    public String toString() {
+        return "AuthSession[address='" + address + "', token=<redacted>]";
+    }
+
 }

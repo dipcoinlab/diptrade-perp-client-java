@@ -1163,6 +1163,19 @@ public enum PerpNetwork {
 }
 ```
 
+The standard mainnet deployment is bundled in the SDK, and existing constructors that accept
+`PerpNetwork` remain compatible. When a compatible package is deployed before a new SDK release,
+override the package without changing application code:
+
+```bash
+java -Ddipcoin.perp.mainnet.package-id=0x... -jar your-app.jar
+```
+
+The equivalent environment variable is `DIPCOIN_PERP_MAINNET_PACKAGE_ID`. For a custom deployment
+that also changes the endpoint or shared object IDs, create a `PerpConfig` and pass it to the
+`PerpOnSignClient` or `PerpOffSignClient` overloads. The package ID, Move function ABI, and shared
+objects must come from the same deployment manifest.
+
 ---
 
 ## Utilities

@@ -59,6 +59,16 @@ public class PerpMarketClient extends AbstractHttpClient {
     }
 
     /**
+     * Create a market client from a deployment configuration, including a package override.
+     */
+    public PerpMarketClient(PerpConfig perpConfig) {
+        if (perpConfig == null) {
+            throw new IllegalArgumentException("perpConfig must not be null");
+        }
+        this.perpConfig = perpConfig;
+    }
+
+    /**
      * retrieve ticker information for the trading pair
      * @param request
      * @return

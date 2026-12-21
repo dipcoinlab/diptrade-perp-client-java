@@ -27,6 +27,7 @@ import io.dipcoin.sui.perp.client.chain.AbstractOnChainClient;
 import io.dipcoin.sui.perp.enums.PerpFunction;
 import io.dipcoin.sui.perp.enums.PerpNetwork;
 import io.dipcoin.sui.perp.exception.PerpRpcFailedException;
+import io.dipcoin.sui.perp.model.PerpConfig;
 import io.dipcoin.sui.protocol.SuiClient;
 import io.dipcoin.sui.protocol.http.HttpService;
 import io.dipcoin.sui.pyth.core.PythClient;
@@ -46,31 +47,54 @@ import java.util.List;
 public class PerpOnSignClient extends AbstractOnChainClient {
 
     public PerpOnSignClient(PerpNetwork perpNetwork) {
-        super.perpConfig = perpNetwork.getConfig();
+        this(perpNetwork.getConfig());
+    }
+
+    public PerpOnSignClient(PerpConfig perpConfig) {
+        super.perpConfig = requireConfig(perpConfig);
         super.suiClient = SuiClient.build(new HttpService(perpConfig.suiRpc()));
-        super.perpMarketClient = new PerpMarketClient(perpNetwork);
+        super.perpMarketClient = new PerpMarketClient(perpConfig);
         super.pythClient = new PythClient(suiClient);
     }
 
     public PerpOnSignClient(SuiClient suiClient, PerpNetwork perpNetwork) {
-        super.perpConfig = perpNetwork.getConfig();
+        this(suiClient, perpNetwork.getConfig());
+    }
+
+    public PerpOnSignClient(SuiClient suiClient, PerpConfig perpConfig) {
+        super.perpConfig = requireConfig(perpConfig);
         super.suiClient = suiClient;
-        super.perpMarketClient = new PerpMarketClient(perpNetwork);
+        super.perpMarketClient = new PerpMarketClient(perpConfig);
         super.pythClient = new PythClient(suiClient);
     }
 
     public PerpOnSignClient(PerpNetwork perpNetwork, PerpMarketClient perpMarketClient) {
-        super.perpConfig = perpNetwork.getConfig();
+        this(perpNetwork.getConfig(), perpMarketClient);
+    }
+
+    public PerpOnSignClient(PerpConfig perpConfig, PerpMarketClient perpMarketClient) {
+        super.perpConfig = requireConfig(perpConfig);
         super.suiClient = SuiClient.build(new HttpService(perpConfig.suiRpc()));
         super.perpMarketClient = perpMarketClient;
         super.pythClient = new PythClient(suiClient);
     }
 
     public PerpOnSignClient(SuiClient suiClient, PerpNetwork perpNetwork, PerpMarketClient perpMarketClient) {
+        this(suiClient, perpNetwork.getConfig(), perpMarketClient);
+    }
+
+    public PerpOnSignClient(SuiClient suiClient, PerpConfig perpConfig, PerpMarketClient perpMarketClient) {
         super.suiClient = suiClient;
-        super.perpConfig = perpNetwork.getConfig();
+        super.perpConfig = requireConfig(perpConfig);
         super.perpMarketClient = perpMarketClient;
         super.pythClient = new PythClient(suiClient);
+    }
+
+    private static PerpConfig requireConfig(PerpConfig perpConfig) {
+        if (perpConfig == null) {
+            throw new IllegalArgumentException("perpConfig must not be null");
+        }
+        return perpConfig;
     }
 
     /**
