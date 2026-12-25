@@ -15,6 +15,7 @@ package io.dipcoin.sui.perp.client;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import io.dipcoin.sui.perp.client.core.AbstractHttpClient;
+import io.dipcoin.sui.perp.client.core.MarketProvider;
 import io.dipcoin.sui.perp.constant.PerpPath;
 import io.dipcoin.sui.perp.enums.PerpNetwork;
 import io.dipcoin.sui.perp.exception.ErrorCode;
@@ -36,7 +37,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * @datetime : 2025/10/28 18:05
  * @Description : perp market client
  */
-public class PerpMarketClient extends AbstractHttpClient {
+public class PerpMarketClient extends AbstractHttpClient implements MarketProvider {
 
     /**
      * trading pairs map
@@ -121,6 +122,12 @@ public class PerpMarketClient extends AbstractHttpClient {
         } else {
             throw new PerpHttpException("Failed to tradingPair, cause : " + response.getMessage());
         }
+    }
+
+    /** Fetch a fresh pair for signing. A market rebase can change the epoch without changing its ID. */
+    @Override
+    public TradingPairResponse getTradingPair(String symbol) {
+        return MarketProvider.lookup(symbol, this::tradingPair);
     }
 
     /**

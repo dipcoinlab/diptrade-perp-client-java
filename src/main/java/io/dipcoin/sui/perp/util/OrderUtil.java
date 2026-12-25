@@ -19,7 +19,11 @@ import io.dipcoin.sui.crypto.exceptions.SigningException;
 import io.dipcoin.sui.crypto.signature.SignatureScheme;
 import io.dipcoin.sui.perp.enums.OrderScheme;
 import io.dipcoin.sui.perp.enums.OrderSide;
+import io.dipcoin.sui.perp.enums.OrderType;
+import io.dipcoin.sui.perp.enums.TpslTypeEnum;
+import io.dipcoin.sui.perp.model.request.OrderSigningRequest;
 import io.dipcoin.sui.perp.model.request.PlaceOrderRequest;
+import io.dipcoin.sui.perp.model.request.TpslPlanOrderRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.bouncycastle.util.encoders.Base64;
 import org.bouncycastle.util.encoders.Hex;
@@ -29,8 +33,10 @@ import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.random.RandomGenerator;
+import java.util.regex.Pattern;
 
 /**
  * @author : Same
@@ -43,112 +49,178 @@ public class OrderUtil {
     private static final RandomGenerator random = RandomGenerator.getDefault();
     private static final ObjectMapper objectMapper = new ObjectMapper();
     private static final String CANCEL_KEY = "orderHashes";
+    private static final int LEGACY_VERSION = 1;
+    private static final int VERSION_3 = 3;
+    private static final int VERSION_4 = 4;
+    private static final String VERSIONED_ORDER_PREFIX = "{\n\"action\":\"PlaceOrder\",\n";
+    private static final Pattern SUI_ADDRESS = Pattern.compile("[0-9a-f]{64}");
+
+    /** Sign a parent order and any attached TP/SL legs, returning the populated request. */
+    public static PlaceOrderRequest signOrder(PlaceOrderRequest request, SuiKeyPair<?> keyPair) {
+        if (request.getQuantity() == null || request.getQuantity().signum() <= 0) {
+            throw new IllegalArgumentException("Order quantity must be positive");
+        }
+        boolean tp = request.getTpTriggerPrice() != null;
+        boolean sl = request.getSlTriggerPrice() != null;
+        if ((tp || sl) && Boolean.TRUE.equals(request.getReduceOnly())) {
+            throw new IllegalArgumentException("A reduce-only order cannot have attached TP/SL");
+        }
+        validateExecutionPrice(request.getOrderType(), request.getPrice());
+        if (tp) {
+            validateExecutionPrice(request.getTpOrderType(), request.getTpOrderPrice());
+        }
+        if (sl) {
+            validateExecutionPrice(request.getSlOrderType(), request.getSlOrderPrice());
+        }
+        int version = request.getPayloadVersion();
+        String parent = signOrderPayload(getSerializedOrder(request), keyPair, version);
+        String takeProfit = tp ? signOrderPayload(getTpSerializedOrder(request), keyPair, version) : null;
+        String stopLoss = sl ? signOrderPayload(getSlSerializedOrder(request), keyPair, version) : null;
+        return request.setOrderSignature(parent).setTpOrderSignature(takeProfit).setSlOrderSignature(stopLoss);
+    }
 
     /**
-     * serialize Maker or Taker orders into hex strings
-     * @param request
-     * @return
+     * Sign the active legs of a standalone plancloseorder add/update. Cancellation signatures
+     * for removed legs are supplied separately and are never replaced with PlaceOrder signatures.
      */
+    public static TpslPlanOrderRequest signPlanCloseOrder(TpslPlanOrderRequest request, SuiKeyPair<?> keyPair) {
+        boolean tp = request.getTpTriggerPrice() != null && !Boolean.TRUE.equals(request.getTpRemove());
+        boolean sl = request.getSlTriggerPrice() != null && !Boolean.TRUE.equals(request.getSlRemove());
+        if (!tp && !sl) {
+            throw new IllegalArgumentException("A TP or SL trigger price is required to sign a plan");
+        }
+        if (tp) {
+            validatePlanType(request.getTpTpslType(), request.getTpQuantity());
+            validateExecutionPrice(request.getTpOrderType(), request.getTpOrderPrice());
+        }
+        if (sl) {
+            validatePlanType(request.getSlTpslType(), request.getSlQuantity());
+            validateExecutionPrice(request.getSlOrderType(), request.getSlOrderPrice());
+        }
+        if (tp && sl && !request.getTpQuantity().equals(request.getSlQuantity())) {
+            throw new IllegalArgumentException("TP and SL in the same plan must have equal quantities");
+        }
+        int version = request.getPayloadVersion();
+        String takeProfit = tp ? signOrderPayload(getTpSerializedOrder(request), keyPair, version) : null;
+        String stopLoss = sl ? signOrderPayload(getSlSerializedOrder(request), keyPair, version) : null;
+        return request.setTpOrderSignature(takeProfit).setSlOrderSignature(stopLoss);
+    }
+
+    private static void validatePlanType(String type, BigInteger quantity) {
+        boolean normal = TpslTypeEnum.NORMAL.getTpslType().equals(type);
+        if (!normal && !TpslTypeEnum.POSITION.getTpslType().equals(type)) {
+            throw new IllegalArgumentException("Plan type must be normal or position");
+        }
+        if (quantity == null || quantity.signum() < 0 || (normal && quantity.signum() == 0)) {
+            throw new IllegalArgumentException("Invalid quantity for " + type + " plan");
+        }
+    }
+
+    private static void validateExecutionPrice(String type, BigInteger price) {
+        boolean marketOrder = OrderType.MARKET.getCode().equals(type);
+        if (!marketOrder && !OrderType.LIMIT.getCode().equals(type)) {
+            throw new IllegalArgumentException("Order type must be MARKET or LIMIT");
+        }
+        if (price == null || price.signum() < 0 || (marketOrder && price.signum() != 0)) {
+            throw new IllegalArgumentException("Invalid execution price for " + type + " order");
+        }
+    }
+
+    /** Serialize the parent order. All amounts are already in base units. */
     public static String getSerializedOrder(PlaceOrderRequest request) {
-        boolean reduceOnly = request.getReduceOnly();
-        boolean isBuy = request.getSide().equals(OrderSide.BUY.getCode());
-        return getSerializedOrder(request.getMarket(),
-                isBuy,
-                reduceOnly,
-                false,
-                true,
-                false,
-                request.getPrice(),
-                request.getQuantity(),
-                request.getLeverage(),
-                new BigInteger(request.getSalt()),
-                BigInteger.ZERO,
-                request.getCreator(),
-                getOrderFlags(false, false, reduceOnly, isBuy, true)
-        );
+        return serialize(request, isBuy(request), request.getReduceOnly(),
+                request.getPrice(), request.getQuantity(), request.getSalt());
     }
 
-    /**
-     * serialize Maker or Taker take profit orders into hex strings
-     * @param request
-     * @return
-     */
+    /** An attached take-profit closes the parent order, so its side is reversed. */
     public static String getTpSerializedOrder(PlaceOrderRequest request) {
-        boolean reduceOnly = true;
-        boolean isBuy = !request.getSide().equals(OrderSide.BUY.getCode());
-        return getSerializedOrder(request.getMarket(),
-                isBuy,
-                reduceOnly,
-                false,
-                true,
-                false,
-                request.getTpOrderPrice(),
-                request.getQuantity(),
-                request.getLeverage(),
-                new BigInteger(request.getTpSalt()),
-                BigInteger.ZERO,
-                request.getCreator(),
-                getOrderFlags(false, false, reduceOnly, isBuy, true)
-        );
+        return serialize(request, !isBuy(request), true,
+                request.getTpOrderPrice(), request.getQuantity(), request.getTpSalt());
     }
 
-    /**
-     * serialize Maker or Taker stop loss orders into hex strings
-     * @param request
-     * @return
-     */
+    /** An attached stop-loss closes the parent order, so its side is reversed. */
     public static String getSlSerializedOrder(PlaceOrderRequest request) {
-        boolean reduceOnly = true;
-        boolean isBuy = !request.getSide().equals(OrderSide.BUY.getCode());
-        return getSerializedOrder(request.getMarket(),
-                isBuy,
-                reduceOnly,
-                false,
-                true,
-                false,
-                request.getSlOrderPrice(),
-                request.getQuantity(),
-                request.getLeverage(),
-                new BigInteger(request.getSlSalt()),
-                BigInteger.ZERO,
-                request.getCreator(),
-                getOrderFlags(false, false, reduceOnly, isBuy, true)
-        );
+        return serialize(request, !isBuy(request), true,
+                request.getSlOrderPrice(), request.getQuantity(), request.getSlSalt());
+    }
+
+    /** Standalone plancloseorder TP uses the requested closing side and its own execution price. */
+    public static String getTpSerializedOrder(TpslPlanOrderRequest request) {
+        return serializePlan(request, request.getTpOrderPrice(),
+                request.getTpQuantity(), request.getTpSalt(), request.getTpRemove());
+    }
+
+    /** Standalone plancloseorder SL uses the requested closing side and its own execution price. */
+    public static String getSlSerializedOrder(TpslPlanOrderRequest request) {
+        return serializePlan(request, request.getSlOrderPrice(),
+                request.getSlQuantity(), request.getSlSalt(), request.getSlRemove());
+    }
+
+    private static String serializePlan(TpslPlanOrderRequest request, BigInteger price,
+                                        BigInteger quantity, String salt, Boolean remove) {
+        if (Boolean.TRUE.equals(remove)) {
+            throw new IllegalArgumentException("Removing a plan requires a cancel signature");
+        }
+        if (price == null || quantity == null) {
+            throw new IllegalArgumentException("Plan order price and quantity are required");
+        }
+        return serialize(request, isBuy(request), true, price, quantity, salt);
+    }
+
+    private static boolean isBuy(OrderSigningRequest request) {
+        return OrderSide.fromCode(request.getSide()) == OrderSide.BUY;
+    }
+
+    private static String serialize(OrderSigningRequest request, boolean isBuy, boolean reduceOnly,
+                                    BigInteger price, BigInteger quantity, String salt) {
+        if (salt == null || salt.isBlank()) {
+            throw new IllegalArgumentException("An order salt in decimal milliseconds is required");
+        }
+        if (request.getLeverage() == null || request.getLeverage().signum() < 0) {
+            throw new IllegalArgumentException("A non-negative leverage value is required");
+        }
+        int flags = getOrderFlags(false, false, reduceOnly, isBuy, true);
+        return getSerializedOrder(request.getMarket(), isBuy, reduceOnly, false, true, false,
+                price, quantity, request.getLeverage(), BigInteger.valueOf(Long.parseLong(salt)),
+                BigInteger.ZERO, request.getCreator(), flags, request.getPayloadVersion(), request.getMarketEpoch());
+    }
+
+    /** Preserve the original low-level v1 API for callers that sign legacy orders. */
+    public static String getSerializedOrder(String market, boolean isLong, boolean reduceOnly,
+                                            boolean postOnly, boolean orderbookOnly, boolean ioc,
+                                            BigInteger price, BigInteger quantity, BigInteger leverage,
+                                            BigInteger salt, BigInteger expiration, String creator, int orderFlags) {
+        return getSerializedOrder(market, isLong, reduceOnly, postOnly, orderbookOnly, ioc,
+                price, quantity, leverage, salt, expiration, creator, orderFlags, LEGACY_VERSION, 0L);
     }
 
     /**
-     * serialize Maker or Taker orders into hex strings
-     * @param symbol trading pair
-     * @param isLong
-     * @param reduceOnly
-     * @param postOnly
-     * @param orderbookOnly
-     * @param ioc
-     * @param price
-     * @param quantity
-     * @param leverage
-     * @param salt
-     * @param expiration
-     * @param creator
-     * @param orderFlags
-     * @return
+     * Serialize the exact UTF-8 signing text used by trade-api OrderData and the Move contract.
+     * The market is the perpetual object ID. Field order, quoted values and LF separators matter.
      */
-    public static String getSerializedOrder(String symbol,
-                                            boolean isLong,
-                                            boolean reduceOnly,
-                                            boolean postOnly,
-                                            boolean orderbookOnly,
-                                            boolean ioc,
-                                            BigInteger price,
-                                            BigInteger quantity,
-                                            BigInteger leverage,
-                                            BigInteger salt,
-                                            BigInteger expiration,
-                                            String creator,
-                                            int orderFlags) {
-        StringBuilder sb = new StringBuilder();
-        sb.append("{\n");
-        sb.append("\"market\":\"").append(symbol).append("\",\n");
+    public static String getSerializedOrder(String market, boolean isLong, boolean reduceOnly,
+                                            boolean postOnly, boolean orderbookOnly, boolean ioc,
+                                            BigInteger price, BigInteger quantity, BigInteger leverage,
+                                            BigInteger salt, BigInteger expiration, String creator, int orderFlags,
+                                            int payloadVersion, long marketEpoch) {
+        String domain = switch (payloadVersion) {
+            case LEGACY_VERSION, VERSION_3 -> "dipcoin.io";
+            case VERSION_4 -> "diptrade.com";
+            default -> throw new IllegalArgumentException("Unsupported order payload version: " + payloadVersion);
+        };
+        if (marketEpoch < 0 || (payloadVersion == LEGACY_VERSION && marketEpoch != 0)) {
+            throw new IllegalArgumentException("Invalid marketEpoch for order payload v" + payloadVersion);
+        }
+        if (market == null || market.isBlank() || creator == null || creator.isBlank()) {
+            throw new IllegalArgumentException("Market ID and creator are required");
+        }
+
+        StringBuilder sb = new StringBuilder(payloadVersion >= VERSION_3 ? VERSIONED_ORDER_PREFIX : "{\n");
+        sb.append("\"market\":\"").append(market).append("\",\n");
+        if (payloadVersion >= VERSION_3) {
+            sb.append("\"marketEpoch\":\"").append(marketEpoch).append("\",\n");
+            creator = suiDisplayAddress(creator);
+        }
         sb.append("\"creator\":\"").append(creator).append("\",\n");
         sb.append("\"isLong\":\"").append(isLong).append("\",\n");
         sb.append("\"reduceOnly\":\"").append(reduceOnly).append("\",\n");
@@ -161,10 +233,27 @@ public class OrderUtil {
         sb.append("\"expiration\":\"").append(expiration != null ? expiration.toString() : "0").append("\",\n");
         sb.append("\"salt\":\"").append(salt != null ? salt.toString() : "0").append("\",\n");
         sb.append("\"orderFlag\":\"").append(orderFlags).append("\",\n");
-        sb.append("\"domain\":\"dipcoin.io\"\n");
+        sb.append("\"domain\":\"").append(domain).append("\"\n");
         sb.append("}");
-
         return sb.toString();
+    }
+
+    private static String suiDisplayAddress(String creator) {
+        String address = creator.strip().toLowerCase(Locale.ROOT);
+        if (address.startsWith("0x")) {
+            address = address.substring(2);
+        }
+        if (address.length() == 63) {
+            address = "0" + address;
+        }
+        if (!SUI_ADDRESS.matcher(address).matches()) {
+            throw new IllegalArgumentException("creator must be a raw 32-byte Sui address");
+        }
+        return "Sui:0x" + address;
+    }
+
+    private static String signOrderPayload(String payload, SuiKeyPair<?> keyPair, int version) {
+        return sign(payload, keyPair, true, version == LEGACY_VERSION ? "" : "-");
     }
 
     /**
@@ -202,13 +291,30 @@ public class OrderUtil {
     }
 
     /**
-     * message sign
-     * @param suiKeyPair
-     * @return
+     * Support existing getSignature(getSerializedOrder(...), key) callers. Versioned PlaceOrder
+     * text uses the same envelope as signOrder. Other messages keep the legacy personal signature.
      */
-    public static String getSignature(String msg, SuiKeyPair suiKeyPair) {
+    public static String getSignature(String msg, SuiKeyPair<?> suiKeyPair) {
+        if (msg.startsWith(VERSIONED_ORDER_PREFIX)) {
+            return sign(msg, suiKeyPair, true, "-");
+        }
+        return sign(msg, suiKeyPair, false, "");
+    }
+
+    private static String sign(String message, SuiKeyPair<?> keyPair, boolean order, String separator) {
+        SignatureScheme scheme = keyPair.signatureScheme();
+        String type = switch (scheme) {
+            case ED25519 -> OrderScheme.KP_ED25519.getType();
+            case SECP256K1 -> OrderScheme.KP_SECP256.getType();
+            default -> throw new IllegalArgumentException("Unsupported signature scheme: " + scheme);
+        };
+        byte[] bytes = message.getBytes(StandardCharsets.UTF_8);
         try {
-            return OrderUtil.getMessageSignature(msg.getBytes(StandardCharsets.UTF_8), suiKeyPair) + Base64.toBase64String(suiKeyPair.publicKeyBytes());
+            // Only Sui secp256k1 orders use raw order bytes in the trade API.
+            byte[] signature = order && scheme == SignatureScheme.SECP256K1
+                    ? keyPair.sign(bytes) : keyPair.signSignaturePersonalMessage(bytes);
+            return Hex.toHexString(signature) + separator + type + separator
+                    + Base64.toBase64String(keyPair.publicKeyBytes());
         } catch (IOException e) {
             throw new SigningException("Failed to generate signature", e);
         }
@@ -224,25 +330,6 @@ public class OrderUtil {
                 getRandomInt(0, 1_000_000) +
                 getRandomInt(0, 1_000_000);
         return longToBytes(salt);
-    }
-
-    /**
-     * message signature
-     * @param msg
-     * @param suiKeyPair
-     * @return
-     * @throws IOException
-     */
-    private static String getMessageSignature(byte[] msg, SuiKeyPair suiKeyPair) throws IOException {
-        SignatureScheme signatureScheme = suiKeyPair.signatureScheme();
-        if (signatureScheme.equals(SignatureScheme.ED25519)) {
-            // ed25519, sign the hash value (with KP_ED25519 flag appended at the end).
-            return Hex.toHexString(suiKeyPair.signSignaturePersonalMessage(msg)) + OrderScheme.KP_ED25519.getType();
-        } else if (signatureScheme.equals(SignatureScheme.SECP256K1)) {
-            // Secp256k1, sign the original data (with KP_SECP256 flag appended at the end).
-            return Hex.toHexString(suiKeyPair.signSignaturePersonalMessage(msg)) + OrderScheme.KP_SECP256.getType();
-        }
-        throw new IllegalArgumentException("Unsupported signature scheme: " + signatureScheme);
     }
 
     private static byte[] longToBytes(long value) {

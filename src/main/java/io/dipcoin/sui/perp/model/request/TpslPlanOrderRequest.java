@@ -13,6 +13,10 @@
 
 package io.dipcoin.sui.perp.model.request;
 
+import com.fasterxml.jackson.annotation.JsonGetter;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import io.dipcoin.sui.perp.model.response.TradingPairResponse;
 import lombok.Data;
 import lombok.experimental.Accessors;
 
@@ -25,15 +29,30 @@ import java.math.BigInteger;
  */
 @Accessors(chain = true)
 @Data
-public class TpslPlanOrderRequest {
+@JsonInclude(JsonInclude.Include.NON_NULL)
+public class TpslPlanOrderRequest implements OrderSigningRequest {
 
     /**
      * trading pair
      */
     private String symbol;
 
+    /** Perpetual ID used only for signing. The API resolves it from the symbol. */
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    private String market;
+
+    /** Both legs in one plancloseorder request use the same payload version and epoch. */
+    private int payloadVersion = DEFAULT_PAYLOAD_VERSION;
+
+    private long marketEpoch;
+
+    /** Bind the symbol, perpetual ID and epoch from the same snapshot before signing. */
+    public TpslPlanOrderRequest withTradingPair(TradingPairResponse pair) {
+        return setSymbol(pair.getSymbol()).setMarket(pair.getPerpId()).setMarketEpoch(pair.getMarketEpoch());
+    }
+
     /**
-     * trade direction: BUY / SELL
+     * Closing side. SELL closes a long position, BUY closes a short position.
      * @see io.dipcoin.sui.perp.enums.OrderSide
      */
     private String side;
@@ -51,7 +70,7 @@ public class TpslPlanOrderRequest {
     // -------------------- take profit --------------------
 
     /**
-     * take-profit order hash to be modified
+     * take-profit order ID to be modified
      */
     private Long tpPlanId;
         
@@ -85,6 +104,11 @@ public class TpslPlanOrderRequest {
      */
     private String tpTriggerWay = "oracle";
 
+    @JsonGetter("tpTriggerWay")
+    private String tpTriggerWayForRequest() {
+        return tpTriggerPrice == null ? null : tpTriggerWay;
+    }
+
     /**
      * signature salt
      */
@@ -103,6 +127,7 @@ public class TpslPlanOrderRequest {
     /**
      * whether to cancel the take-profit order
      */
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
     private Boolean tpRemove = false;
 
     // -------------------- stop loss --------------------
@@ -142,6 +167,11 @@ public class TpslPlanOrderRequest {
      */
     private String slTriggerWay = "oracle";
 
+    @JsonGetter("slTriggerWay")
+    private String slTriggerWayForRequest() {
+        return slTriggerPrice == null ? null : slTriggerWay;
+    }
+
     /**
      * signature salt
      */
@@ -160,6 +190,7 @@ public class TpslPlanOrderRequest {
     /**
      * whether to cancel the stop-loss order
      */
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
     private Boolean slRemove = false;
 
 }

@@ -67,13 +67,10 @@ public class PerpHttpClientTest {
     @Test
     void testPlaceOrder() {
         String symbol = "ETH-PERP";
-        // get market perp id by symbol
-        String perpId = perpClient.getMarketPerpId(symbol);
 
         // place order
         PlaceOrderRequest request = new PlaceOrderRequest();
-        request.setSymbol(symbol)
-                .setMarket(perpId)
+        request.withTradingPair(perpClient.getTradingPair(symbol))
                 // price $3940 (18 decimals)
                 .setPrice(DecimalUtil.toBaseUnit(new BigInteger("3940")))
                 // quantity 1 ETH (18 decimals)
@@ -83,8 +80,8 @@ public class PerpHttpClientTest {
                 // leverage 1x (18 decimals)
                 .setLeverage(DecimalUtil.toBaseUnit(BigInteger.ONE))
                 .setSalt(String.valueOf(System.currentTimeMillis()))
-                .setCreator(perpClient.getMainAddress())
-                .setOrderSignature(OrderUtil.getSignature(OrderUtil.getSerializedOrder(request), perpClient.getSubAccount()));
+                .setCreator(perpClient.getMainAddress());
+        OrderUtil.signOrder(request, perpClient.getSubAccount());
 
         String orderHash = perpClient.placeOrder(request);
         log.info("Response orderHash: {}", orderHash);
@@ -117,8 +114,6 @@ public class PerpHttpClientTest {
         String mainAddress = subAccountKeyPair.address();
         String symbol = "ETH-PERP";
 
-        // get market perp id by symbol
-        String perpId = perpClient.getMarketPerpId(symbol);
         BigInteger openOrderPrice = DecimalUtil.toBaseUnit(new BigInteger("2920"));
         long now = System.currentTimeMillis();
         // take profit 20%
@@ -127,8 +122,7 @@ public class PerpHttpClientTest {
         BigInteger slPrice = openOrderPrice.multiply(new BigInteger("80")).divide(new BigInteger("100"));
 
         PlaceOrderRequest request = new PlaceOrderRequest();
-        request.setSymbol(symbol)
-                .setMarket(perpId)
+        request.withTradingPair(perpClient.getTradingPair(symbol))
                 // price $2895 (18 decimals)
                 .setPrice(openOrderPrice)
                 // quantity 0.1 ETH (18 decimals)
@@ -139,20 +133,17 @@ public class PerpHttpClientTest {
                 .setLeverage(DecimalUtil.toBaseUnit(BigInteger.ONE))
                 .setSalt(String.valueOf(now))
                 .setCreator(mainAddress)
-                .setOrderSignature(OrderUtil.getSignature(OrderUtil.getSerializedOrder(request), subAccountKeyPair))
                 // -------------------- take profit --------------------
                 .setTpOrderType(OrderType.LIMIT.getCode())
                 .setTpTriggerPrice(tpPrice)
                 .setTpOrderPrice(tpPrice)
                 .setTpSalt(String.valueOf(now + 1L))
-                .setTpOrderSignature(OrderUtil.getSignature(OrderUtil.getTpSerializedOrder(request), subAccountKeyPair))
                 // -------------------- stop loss --------------------
                 .setSlOrderType(OrderType.LIMIT.getCode())
                 .setSlTriggerPrice(slPrice)
                 .setSlOrderPrice(slPrice)
-                .setSlSalt(String.valueOf(now + 2L))
-                .setSlOrderSignature(OrderUtil.getSignature(OrderUtil.getSlSerializedOrder(request), subAccountKeyPair))
-        ;
+                .setSlSalt(String.valueOf(now + 2L));
+        OrderUtil.signOrder(request, subAccountKeyPair);
 
         String orderHash = perpClient.placeOrder(request);
         log.info("Response orderHash: {}", orderHash);
@@ -192,26 +183,6 @@ public class PerpHttpClientTest {
         log.info("Response: {}", response);
         assertThat(response)
                 .isInstanceOf(OrdersResponse.class);
-    }
-
-    @Test
-    @Tag("suite")
-    void testPlanCloseOrder() {
-        // TODO PlanCloseOrder
-        SuiKeyPair subAccountKeyPair = perpClient.getSubAccount();
-        String mainAddress = subAccountKeyPair.address();
-        // cancel tpsl order
-        List<String> orders = List.of("3d40af25599bb4069da03a249ca968942b1e09a8499b7564601d170ee0562f0a");
-        TpslPlanOrderRequest request = new TpslPlanOrderRequest();
-//        request.setSymbol("ETH-PERP")
-//                .setOrderHashes(orders)
-//                .setParentAddress(mainAddress)
-//                .setSignature(OrderUtil.getSignature(OrderUtil.getSerializedCancelOrder(orders), subAccountKeyPair));
-
-        String response = perpClient.planCloseOrder(request);
-        log.info("Response: {}", response);
-        assertThat(response)
-                .isInstanceOf(String.class);
     }
 
     // ------------------------- user API -------------------------

@@ -13,6 +13,8 @@
 
 package io.dipcoin.sui.perp.model.request;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+import io.dipcoin.sui.perp.model.response.TradingPairResponse;
 import lombok.Data;
 import lombok.experimental.Accessors;
 
@@ -25,17 +27,27 @@ import java.math.BigInteger;
  */
 @Accessors(chain = true)
 @Data
-public class PlaceOrderRequest {
+public class PlaceOrderRequest implements OrderSigningRequest {
 
     /**
      * trading pair
      */
     private String symbol;
 
-    /**
-     * perp id
-     */
+    /** Perpetual ID used only for signing. The API resolves it from the symbol. */
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     private String market;
+
+    /** Applies to the parent order and each attached TP/SL signature. */
+    private int payloadVersion = DEFAULT_PAYLOAD_VERSION;
+
+    /** Current market epoch from the trading pair. Zero before the first rebase. */
+    private long marketEpoch;
+
+    /** Bind the symbol, perpetual ID and epoch from the same snapshot before signing. */
+    public PlaceOrderRequest withTradingPair(TradingPairResponse pair) {
+        return setSymbol(pair.getSymbol()).setMarket(pair.getPerpId()).setMarketEpoch(pair.getMarketEpoch());
+    }
 
     /**
      * price

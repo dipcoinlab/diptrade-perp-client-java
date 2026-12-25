@@ -1,5 +1,6 @@
 package io.dipcoin.sui.perp.model.response;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import lombok.Data;
 
 import java.util.List;
@@ -10,12 +11,16 @@ import java.util.List;
  * @Description : TradingPair response
  */
 @Data
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class TradingPairResponse {
 
     /**
      * contract perp id
      */
     private String perpId;
+
+    /** Epoch signed by PlaceOrder v3/v4. Older markets without an epoch use zero. */
+    private long marketEpoch;
 
     /**
      * trading pair

@@ -13,7 +13,11 @@
 
 package io.dipcoin.sui.perp.client.core;
 
+import io.dipcoin.sui.perp.exception.PerpHttpException;
 import io.dipcoin.sui.perp.model.response.TradingPairResponse;
+
+import java.util.List;
+import java.util.function.Supplier;
 
 /**
  * @author : Same
@@ -28,4 +32,19 @@ public interface MarketProvider {
      * @return
      */
     TradingPairResponse getTradingPair(String symbol);
+
+    /** Resolve both the ID and the epoch from one fresh response, even if the ID is cached. */
+    static TradingPairResponse lookup(String symbol, Supplier<List<TradingPairResponse>> fetchPairs) {
+        if (symbol == null || symbol.isBlank()) {
+            throw new IllegalArgumentException("symbol is required");
+        }
+        List<TradingPairResponse> pairs = fetchPairs.get();
+        if (pairs == null) {
+            throw new PerpHttpException("Missing trading pair data");
+        }
+        return pairs.stream()
+                .filter(pair -> symbol.equals(pair.getSymbol()))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Unknown trading pair: " + symbol));
+    }
 }

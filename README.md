@@ -9,6 +9,8 @@ Java Implementation of the Dipcoin Perpetual Trading Client Library
 - [Quick Start](#quick-start)
 - [Off-Chain API Modules](#off-chain-api-modules)
   - [PerpTradeClient](#perptradeclient)
+    - [Order signature versions](#order-signature-versions)
+    - [Standalone TP/SL](#standalone-tpsl)
   - [PerpUserClient](#perpuserclient)
   - [PerpMarketClient](#perpmarketclient)
   - [PerpHttpClient](#perphttpclient)
@@ -37,20 +39,28 @@ The Dipcoin Perpetual Client Library provides a modular Java SDK for interacting
 
 ## Installation
 
+The examples below use the local 1.0.5-SNAPSHOT build. To install it in your local Maven repository with JDK 21, run
+
+```sh
+mvn -Dtest=OrderSigningTest,SecurityHardeningTest -Dgpg.skip=true clean install
+```
+
+For Gradle, include `mavenLocal()` in the repositories used to resolve this snapshot.
+
 ### Maven
 
 ```xml
 <dependency>
     <groupId>io.dipcoin</groupId>
     <artifactId>sui-perp-client-java</artifactId>
-    <version>1.0.4</version>
+    <version>1.0.5-SNAPSHOT</version>
 </dependency>
 ```
 
 ### Gradle
 
 ```gradle
-implementation 'io.dipcoin:sui-perp-client-java:1.0.4'
+implementation 'io.dipcoin:sui-perp-client-java:1.0.5-SNAPSHOT'
 ```
 
 ## Quick Start
@@ -65,6 +75,7 @@ import io.dipcoin.sui.perp.enums.OrderSide;
 import io.dipcoin.sui.perp.enums.OrderType;
 import io.dipcoin.sui.perp.enums.PerpNetwork;
 import io.dipcoin.sui.perp.model.request.PlaceOrderRequest;
+import io.dipcoin.sui.perp.model.response.TradingPairResponse;
 import io.dipcoin.sui.perp.util.DecimalUtil;
 import io.dipcoin.sui.perp.util.OrderUtil;
 
@@ -99,12 +110,11 @@ public class QuickStartExample {
         onChainClient.deposit(mainKeyPair, depositAmount, 1000L, DecimalUtil.toSui(new BigDecimal("0.1")));
         
         // 6. Get market info
-        String perpId = httpClient.getMarketPerpId("BTC-PERP");
+        TradingPairResponse pair = httpClient.getTradingPair("BTC-PERP");
         
         // 7. Place order
         PlaceOrderRequest orderRequest = new PlaceOrderRequest()
-                .setSymbol("BTC-PERP")
-                .setMarket(perpId)
+                .withTradingPair(pair)
                 .setPrice(DecimalUtil.toBaseUnit(new BigDecimal("50000")))
                 .setQuantity(DecimalUtil.toBaseUnit(new BigDecimal("1")))
                 .setSide(OrderSide.BUY.getCode())
@@ -115,10 +125,8 @@ public class QuickStartExample {
                 .setClientId("order_001");
         
         // Sign with sub account
-        String salt = new String(OrderUtil.getSalt());
-        orderRequest.setSalt(salt);
-        String signature = OrderUtil.getSignature(OrderUtil.getSerializedOrder(orderRequest), subKeyPair);
-        orderRequest.setOrderSignature(signature);
+        orderRequest.setSalt(Long.toString(System.currentTimeMillis()));
+        OrderUtil.signOrder(orderRequest, subKeyPair);
         
         String orderId = httpClient.placeOrder(orderRequest);
         System.out.println("Order placed: " + orderId);
@@ -138,6 +146,7 @@ import io.dipcoin.sui.perp.enums.OrderSide;
 import io.dipcoin.sui.perp.enums.OrderType;
 import io.dipcoin.sui.perp.enums.PerpNetwork;
 import io.dipcoin.sui.perp.model.request.PlaceOrderRequest;
+import io.dipcoin.sui.perp.model.response.TradingPairResponse;
 import io.dipcoin.sui.perp.util.DecimalUtil;
 import io.dipcoin.sui.perp.util.OrderUtil;
 
@@ -172,12 +181,11 @@ public class QuickStartExample {
         onChainClient.deposit(mainKeyPair, depositAmount, 1000L, DecimalUtil.toSui(new BigDecimal("0.1")));
         
         // 6. Get market info
-        String perpId = httpClient.getMarketPerpId("BTC-PERP");
+        TradingPairResponse pair = httpClient.getTradingPair("BTC-PERP");
         
         // 7. Place order
         PlaceOrderRequest orderRequest = new PlaceOrderRequest()
-                .setSymbol("BTC-PERP")
-                .setMarket(perpId)
+                .withTradingPair(pair)
                 .setPrice(DecimalUtil.toBaseUnit(new BigDecimal("50000")))
                 .setQuantity(DecimalUtil.toBaseUnit(new BigDecimal("1")))
                 .setSide(OrderSide.BUY.getCode())
@@ -188,10 +196,8 @@ public class QuickStartExample {
                 .setClientId("order_001");
         
         // Sign with sub account
-        String salt = new String(OrderUtil.getSalt());
-        orderRequest.setSalt(salt);
-        String signature = OrderUtil.getSignature(OrderUtil.getSerializedOrder(orderRequest), subKeyPair);
-        orderRequest.setOrderSignature(signature);
+        orderRequest.setSalt(Long.toString(System.currentTimeMillis()));
+        OrderUtil.signOrder(orderRequest, subKeyPair);
         
         String orderId = httpClient.placeOrder(orderRequest);
         System.out.println("Order placed: " + orderId);
@@ -210,6 +216,7 @@ public class QuickStartExample {
 #### Initialization
 
 ```java
+import io.dipcoin.sui.perp.client.PerpMarketClient;
 import io.dipcoin.sui.perp.client.PerpTradeClient;
 import io.dipcoin.sui.perp.client.auth.AuthSession;
 import io.dipcoin.sui.perp.client.core.PerpAuthorization;
@@ -221,7 +228,22 @@ AuthSession subAuth = perpAuth.authorize(subKeyPair);
 
 // Initialize trade client with sub account auth
 PerpTradeClient tradeClient = new PerpTradeClient(PerpNetwork.TESTNET, subAuth);
+PerpMarketClient marketClient = new PerpMarketClient(PerpNetwork.TESTNET);
 ```
+
+#### Order signature versions
+
+Both `PlaceOrderRequest` and `TpslPlanOrderRequest` default to v3, matching the Python client. Set the version **before** signing.
+
+| `payloadVersion` | Signing domain | Signed creator | Signed epoch |
+| --- | --- | --- | --- |
+| 1 | `dipcoin.io` | Raw Sui address | Omitted. Only valid before the first rebase. |
+| 3 | `dipcoin.io` | `Sui:0x…` | Current `marketEpoch`, including zero |
+| 4 | `diptrade.com` | `Sui:0x…` | Current `marketEpoch`, including zero |
+
+Use `.withTradingPair(marketClient.getTradingPair(symbol))` to set the symbol, perpetual ID and epoch together. The request sends the raw creator address, numeric version and numeric epoch. The perpetual ID is used locally for signing. After a rebase, refresh the pair and sign every affected leg again.
+
+When migrating from 1.0.4, set `.setPayloadVersion(1)` explicitly for legacy signatures. The original low-level `getSerializedOrder` overload without version and epoch still produces v1. The two-step `getSignature(getSerializedOrder(request), key)` flow also supports v3/v4. Login and cancellation use their existing message formats.
 
 #### Place Order
 
@@ -229,19 +251,20 @@ PerpTradeClient tradeClient = new PerpTradeClient(PerpNetwork.TESTNET, subAuth);
 import io.dipcoin.sui.perp.enums.OrderSide;
 import io.dipcoin.sui.perp.enums.OrderType;
 import io.dipcoin.sui.perp.model.request.PlaceOrderRequest;
+import io.dipcoin.sui.perp.model.response.TradingPairResponse;
 import io.dipcoin.sui.perp.util.DecimalUtil;
 import io.dipcoin.sui.perp.util.OrderUtil;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
 
-// Get market perp ID first
-String perpId = marketClient.getMarketPerpId("BTC-PERP");
+// Fetch the perpetual ID and epoch together
+TradingPairResponse pair = marketClient.getTradingPair("BTC-PERP");
 
 // Create order request with 18 decimal precision
 PlaceOrderRequest request = new PlaceOrderRequest()
-        .setSymbol("BTC-PERP")
-        .setMarket(perpId)
+        .withTradingPair(pair)
+        .setPayloadVersion(4)
         .setPrice(DecimalUtil.toBaseUnit(new BigDecimal("50000")))      // 50000 USDC
         .setQuantity(DecimalUtil.toBaseUnit(new BigDecimal("2")))       // 2 BTC
         .setSide(OrderSide.BUY.getCode())
@@ -252,10 +275,8 @@ PlaceOrderRequest request = new PlaceOrderRequest()
         .setClientId("unique_client_id");
 
 // Sign order with sub account
-String salt = new String(OrderUtil.getSalt());
-request.setSalt(salt);
-String signature = OrderUtil.getSignature(OrderUtil.getSerializedOrder(request), subKeyPair);
-request.setOrderSignature(signature);
+request.setSalt(Long.toString(System.currentTimeMillis()));
+OrderUtil.signOrder(request, subKeyPair);
 
 // Place order
 String orderId = tradeClient.placeOrder(request);
@@ -269,19 +290,19 @@ For the vault version:
 import io.dipcoin.sui.perp.enums.OrderSide;
 import io.dipcoin.sui.perp.enums.OrderType;
 import io.dipcoin.sui.perp.model.request.PlaceOrderRequest;
+import io.dipcoin.sui.perp.model.response.TradingPairResponse;
 import io.dipcoin.sui.perp.util.DecimalUtil;
 import io.dipcoin.sui.perp.util.OrderUtil;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
 
-// Get market perp ID first
-String perpId = marketClient.getMarketPerpId("BTC-PERP");
+// Fetch the perpetual ID and epoch together
+TradingPairResponse pair = marketClient.getTradingPair("BTC-PERP");
 
 // Create order request with 18 decimal precision
 PlaceOrderRequest request = new PlaceOrderRequest()
-        .setSymbol("BTC-PERP")
-        .setMarket(perpId)
+        .withTradingPair(pair)
         .setPrice(DecimalUtil.toBaseUnit(new BigDecimal("50000")))      // 50000 USDC
         .setQuantity(DecimalUtil.toBaseUnit(new BigDecimal("2")))       // 2 BTC
         .setSide(OrderSide.BUY.getCode())
@@ -292,10 +313,8 @@ PlaceOrderRequest request = new PlaceOrderRequest()
         .setClientId("unique_client_id");
 
 // Sign order with sub account
-String salt = new String(OrderUtil.getSalt());
-request.setSalt(salt);
-String signature = OrderUtil.getSignature(OrderUtil.getSerializedOrder(request), subKeyPair);
-request.setOrderSignature(signature);
+request.setSalt(Long.toString(System.currentTimeMillis()));
+OrderUtil.signOrder(request, subKeyPair);
 
 // Place order
 String orderId = tradeClient.placeOrder(request);
@@ -306,19 +325,18 @@ System.out.println("Order ID: " + orderId);
 
 ```java
 PlaceOrderRequest marketOrder = new PlaceOrderRequest()
-        .setSymbol("BTC-PERP")
-        .setMarket(perpId)
+        .withTradingPair(pair)
         .setQuantity(DecimalUtil.toBaseUnit(new BigDecimal("1")))  // 1 BTC
         .setSide(OrderSide.SELL.getCode())
         .setOrderType(OrderType.MARKET.getCode())
+        .setPrice(BigInteger.ZERO)
         .setLeverage(DecimalUtil.toBaseUnit(new BigInteger("5")))
         .setReduceOnly(false)
         .setCreator(mainAddress)
         .setClientId("market_order_001");
 
-String salt = new String(OrderUtil.getSalt());
-marketOrder.setSalt(salt);
-marketOrder.setOrderSignature(OrderUtil.getSignature(OrderUtil.getSerializedOrder(marketOrder), subKeyPair));
+marketOrder.setSalt(Long.toString(System.currentTimeMillis()));
+OrderUtil.signOrder(marketOrder, subKeyPair);
 
 String orderId = tradeClient.placeOrder(marketOrder);
 ```
@@ -328,22 +346,62 @@ For the vault version:
 
 ```java
 PlaceOrderRequest marketOrder = new PlaceOrderRequest()
-        .setSymbol("BTC-PERP")
-        .setMarket(perpId)
+        .withTradingPair(pair)
         .setQuantity(DecimalUtil.toBaseUnit(new BigDecimal("1")))  // 1 BTC
         .setSide(OrderSide.SELL.getCode())
         .setOrderType(OrderType.MARKET.getCode())
+        .setPrice(BigInteger.ZERO)
         .setLeverage(DecimalUtil.toBaseUnit(new BigInteger("5")))
         .setReduceOnly(false)
         .setCreator("0xvault_address")
         .setClientId("market_order_001");
 
-String salt = new String(OrderUtil.getSalt());
-marketOrder.setSalt(salt);
-marketOrder.setOrderSignature(OrderUtil.getSignature(OrderUtil.getSerializedOrder(marketOrder), subKeyPair));
+marketOrder.setSalt(Long.toString(System.currentTimeMillis()));
+OrderUtil.signOrder(marketOrder, subKeyPair);
 
 String orderId = tradeClient.placeOrder(marketOrder);
 ```
+
+#### Standalone TP/SL
+
+For an open position, `planCloseOrder` posts to `/perp-trade-api/plan/batch/plancloseorder`. Use `SELL` to close a long or `BUY` to close a short. The example assumes a long position. Choose prices, quantity and leverage appropriate for that position.
+
+```java
+import io.dipcoin.sui.perp.model.request.TpslPlanOrderRequest;
+import io.dipcoin.sui.perp.util.DecimalUtil;
+import io.dipcoin.sui.perp.util.OrderUtil;
+import java.math.BigInteger;
+
+long now = System.currentTimeMillis();
+BigInteger quantity = DecimalUtil.toBaseUnit("0.05");
+TpslPlanOrderRequest plan = new TpslPlanOrderRequest()
+        .withTradingPair(marketClient.getTradingPair("BTC-PERP"))
+        .setPayloadVersion(4)
+        .setCreator(mainAddress)
+        .setSide("SELL")
+        .setLeverage(DecimalUtil.toBaseUnit("10"))
+        .setTpTpslType("normal")
+        .setTpOrderType("LIMIT")
+        .setTpTriggerPrice(DecimalUtil.toBaseUnit("85000"))
+        .setTpOrderPrice(DecimalUtil.toBaseUnit("84990"))
+        .setTpQuantity(quantity)
+        .setTpSalt(Long.toString(now))
+        .setSlTpslType("normal")
+        .setSlOrderType("MARKET")
+        .setSlTriggerPrice(DecimalUtil.toBaseUnit("75000"))
+        .setSlOrderPrice(BigInteger.ZERO)
+        .setSlQuantity(quantity)
+        .setSlSalt(Long.toString(now + 1));
+
+OrderUtil.signPlanCloseOrder(plan, subKeyPair);
+tradeClient.planCloseOrder(plan);
+```
+
+- For a single leg, omit all setters for the other leg. A combined request requires equal TP and SL quantities. Use separate requests for different quantities.
+- Each leg signs its own execution price, quantity and salt with `reduceOnly=true`. Trigger prices are sent separately. Set a market order's execution price to zero. Use distinct salts even if both legs are market orders.
+- For an external signer, `OrderUtil.getTpSerializedOrder(plan)` and `OrderUtil.getSlSerializedOrder(plan)` return the exact text to sign as UTF-8. Set the resulting `tpOrderSignature` and/or `slOrderSignature` on the same request.
+- For attached TP/SL on a new opening order, set the trigger, order type, order price and salt on the `PlaceOrderRequest` before `OrderUtil.signOrder(request, subKeyPair)`. Attached legs use the parent quantity and opposite side.
+- Removing a plan uses its plan ID, remove flag and cancellation signature. Call `planCloseOrder` directly for a removal-only request.
 
 #### Cancel Order
 
@@ -638,15 +696,16 @@ for (TradingPairResponse pair : pairs) {
 }
 ```
 
-#### Get Market Perp ID
+#### Get Market Perp ID and Epoch
 
 ```java
 // Required when placing orders
-String perpId = marketClient.getMarketPerpId("BTC-PERP");
-System.out.println("Market Perp ID: " + perpId);
+TradingPairResponse pair = marketClient.getTradingPair("BTC-PERP");
+System.out.println("Market Perp ID: " + pair.getPerpId());
+System.out.println("Market epoch: " + pair.getMarketEpoch());
 ```
 
-**Note**: The perp ID is cached internally for performance. The first call fetches all trading pairs, subsequent calls use the cache.
+`getTradingPair` fetches fresh market data on each call. The older `getMarketPerpId` method caches only the ID. High-volume clients can reuse a recent snapshot and refresh it when the market changes.
 
 #### Get Pyth Feed ID
 
@@ -769,8 +828,8 @@ PageResponse<BalanceChangesResponse> changes = client.balanceChanges(pageRequest
 // Get trading pairs
 List<TradingPairResponse> pairs = client.tradingPair();
 
-// Get market perp ID
-String perpId = client.getMarketPerpId("BTC-PERP");
+// Get the current perpetual ID and epoch
+TradingPairResponse pair = client.getTradingPair("BTC-PERP");
 
 // Get Pyth feed ID
 String feedId = client.getPythFeedId("BTC-PERP");
@@ -1065,14 +1124,16 @@ SuiTransactionBlockResponse response = offSignClient.removeMargin(
 ```java
 public class PlaceOrderRequest {
     private String symbol;           // Trading pair (e.g., "BTC-PERP")
-    private String market;           // Market perp ID from getMarketPerpId()
+    private String market;           // Perpetual ID used when signing
+    private int payloadVersion;      // Default 3, use 4 for diptrade.com
+    private long marketEpoch;        // From the selected trading pair
     private BigInteger price;        // Order price (18 decimals)
     private BigInteger quantity;     // Order quantity (18 decimals)
     private String side;             // OrderSide: BUY, SELL
     private String orderType;        // OrderType: LIMIT, MARKET
     private BigInteger leverage;     // Leverage multiplier
     private Boolean reduceOnly;      // Reduce-only flag
-    private String salt;             // Random salt
+    private String salt;             // Decimal milliseconds
     private String creator;          // Main account address
     private String clientId;         // Client-defined order ID
     private String orderSignature;   // Order signature
@@ -1119,6 +1180,7 @@ public class PositionResponse {
 ```java
 public class TradingPairResponse {
     private String perpId;              // Perpetual market ID
+    private long marketEpoch;           // Current market epoch
     private String symbol;              // Trading pair symbol
     private String coinName;            // Base coin name
     private Integer status;             // Market status
@@ -1244,24 +1306,25 @@ Utility class for order operations and cryptographic signing.
 
 #### Generate Salt
 
+Use distinct decimal millisecond timestamps for the order and each TP/SL leg. The legacy `getSalt()` returns binary data.
+
 ```java
 import io.dipcoin.sui.perp.util.OrderUtil;
 
-byte[] salt = OrderUtil.getSalt();
-String saltString = new String(salt);
+String saltString = Long.toString(System.currentTimeMillis());
 ```
 
 #### Serialize Order
 
 ```java
+TradingPairResponse pair = marketClient.getTradingPair("BTC-PERP");
 PlaceOrderRequest request = new PlaceOrderRequest()
-        .setSymbol("BTC-PERP")
-        .setMarket(perpId)
+        .withTradingPair(pair)
         .setPrice(DecimalUtil.toBaseUnit(new BigDecimal("50000")))
         .setQuantity(DecimalUtil.toBaseUnit(new BigDecimal("1")))
         .setSide(OrderSide.BUY.getCode())
         .setOrderType(OrderType.LIMIT.getCode())
-        .setLeverage(new BigInteger("10"))
+        .setLeverage(DecimalUtil.toBaseUnit("10"))
         .setReduceOnly(false)
         .setCreator(mainAddress)
         .setSalt(saltString);
@@ -1272,8 +1335,7 @@ String serializedOrder = OrderUtil.getSerializedOrder(request);
 #### Sign Order
 
 ```java
-String signature = OrderUtil.getSignature(serializedOrder, subKeyPair);
-request.setOrderSignature(signature);
+OrderUtil.signOrder(request, subKeyPair);
 ```
 
 #### Sign Message
@@ -1333,12 +1395,11 @@ public class TradingFlowExample {
         System.out.println("Free collateral: " + freeCollateral);
         
         // Get market info
-        String perpId = httpClient.getMarketPerpId("BTC-PERP");
+        TradingPairResponse pair = httpClient.getTradingPair("BTC-PERP");
         
         // Place buy order
         PlaceOrderRequest buyOrder = new PlaceOrderRequest()
-                .setSymbol("BTC-PERP")
-                .setMarket(perpId)
+                .withTradingPair(pair)
                 .setPrice(DecimalUtil.toBaseUnit(new BigDecimal("45000")))
                 .setQuantity(DecimalUtil.toBaseUnit(new BigDecimal("2")))
                 .setSide(OrderSide.BUY.getCode())
@@ -1348,10 +1409,8 @@ public class TradingFlowExample {
                 .setCreator(mainKeyPair.address())
                 .setClientId("buy_001");
         
-        String salt = new String(OrderUtil.getSalt());
-        buyOrder.setSalt(salt);
-        String signature = OrderUtil.getSignature(OrderUtil.getSerializedOrder(buyOrder), subKeyPair);
-        buyOrder.setOrderSignature(signature);
+        buyOrder.setSalt(Long.toString(System.currentTimeMillis()));
+        OrderUtil.signOrder(buyOrder, subKeyPair);
         
         String orderId = httpClient.placeOrder(buyOrder);
         System.out.println("Buy order placed: " + orderId);
@@ -1366,19 +1425,18 @@ public class TradingFlowExample {
         
         // Close position with market order
         PlaceOrderRequest sellOrder = new PlaceOrderRequest()
-                .setSymbol("BTC-PERP")
-                .setMarket(perpId)
+                .withTradingPair(httpClient.getTradingPair("BTC-PERP"))
                 .setQuantity(DecimalUtil.toBaseUnit(new BigDecimal("2")))
                 .setSide(OrderSide.SELL.getCode())
                 .setOrderType(OrderType.MARKET.getCode())
+                .setPrice(BigInteger.ZERO)
                 .setLeverage(DecimalUtil.toBaseUnit(new BigInteger("5")))
                 .setReduceOnly(true)
                 .setCreator(mainKeyPair.address())
                 .setClientId("sell_001");
         
-        String sellSalt = new String(OrderUtil.getSalt());
-        sellOrder.setSalt(sellSalt);
-        sellOrder.setOrderSignature(OrderUtil.getSignature(OrderUtil.getSerializedOrder(sellOrder), subKeyPair));
+        sellOrder.setSalt(Long.toString(System.currentTimeMillis()));
+        OrderUtil.signOrder(sellOrder, subKeyPair);
         
         String sellOrderId = httpClient.placeOrder(sellOrder);
         System.out.println("Sell order placed: " + sellOrderId);
@@ -1401,7 +1459,7 @@ public class TradingFlowExample {
 public class MarketMakingExample {
     public static void main(String[] args) {
         PerpHttpClient client = new PerpHttpClient(PerpNetwork.TESTNET, mainKeyPair, subKeyPair);
-        String perpId = client.getMarketPerpId("BTC-PERP");
+        TradingPairResponse pair = client.getTradingPair("BTC-PERP");
         
         // Get current market price
         TickerResponse ticker = client.ticker(new SymbolRequest().setSymbol("BTC-PERP"));
@@ -1415,38 +1473,35 @@ public class MarketMakingExample {
         
         // Place bid order
         PlaceOrderRequest bidOrder = createOrder(
-            perpId,
+            pair,
             DecimalUtil.toBaseUnit(bidPrice),
             DecimalUtil.toBaseUnit(quantity),
             OrderSide.BUY,
             mainKeyPair.address()
         );
-        String bidSalt = new String(OrderUtil.getSalt());
-        bidOrder.setSalt(bidSalt);
-        bidOrder.setOrderSignature(OrderUtil.getSignature(OrderUtil.getSerializedOrder(bidOrder), subKeyPair));
+        bidOrder.setSalt(Long.toString(System.currentTimeMillis()));
+        OrderUtil.signOrder(bidOrder, subKeyPair);
         client.placeOrder(bidOrder);
         
         // Place ask order
         PlaceOrderRequest askOrder = createOrder(
-            perpId,
+            pair,
             DecimalUtil.toBaseUnit(askPrice),
             DecimalUtil.toBaseUnit(quantity),
             OrderSide.SELL,
             mainKeyPair.address()
         );
-        String askSalt = new String(OrderUtil.getSalt());
-        askOrder.setSalt(askSalt);
-        askOrder.setOrderSignature(OrderUtil.getSignature(OrderUtil.getSerializedOrder(askOrder), subKeyPair));
+        askOrder.setSalt(Long.toString(System.currentTimeMillis()));
+        OrderUtil.signOrder(askOrder, subKeyPair);
         client.placeOrder(askOrder);
     }
     
     private static PlaceOrderRequest createOrder(
-        String perpId, BigInteger price, BigInteger quantity,
+        TradingPairResponse pair, BigInteger price, BigInteger quantity,
         OrderSide side, String creator
     ) {
         return new PlaceOrderRequest()
-                .setSymbol("BTC-PERP")
-                .setMarket(perpId)
+                .withTradingPair(pair)
                 .setPrice(price)
                 .setQuantity(quantity)
                 .setSide(side.getCode())

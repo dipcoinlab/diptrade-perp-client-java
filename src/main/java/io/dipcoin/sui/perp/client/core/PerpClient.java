@@ -27,7 +27,7 @@ import java.util.List;
  * @datetime : 2025/10/28 18:35
  * @Description : perp client
  */
-public interface PerpClient {
+public interface PerpClient extends MarketProvider {
 
     // ------------------------- authorize API -------------------------
 
@@ -147,6 +147,11 @@ public interface PerpClient {
      * @return
      */
     List<TradingPairResponse> tradingPair();
+
+    @Override
+    default TradingPairResponse getTradingPair(String symbol) {
+        return MarketProvider.lookup(symbol, this::tradingPair);
+    }
 
     /**
      * get market perp id by symbol
